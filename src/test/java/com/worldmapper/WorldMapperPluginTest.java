@@ -7,7 +7,7 @@ public class WorldMapperPluginTest
 {
 	public static void main(String[] args) throws Exception
 	{
-		ExternalPluginManager.loadBuiltin(ExamplePlugin.class);
+		ExternalPluginManager.loadBuiltin(WorldMapperPlugin.class);
 		RuneLite.main(args);
 	}
 }
