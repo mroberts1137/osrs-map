@@ -16,11 +16,29 @@ public interface WorldMapperConfig extends Config {
 	}
 
 	@ConfigItem(
-			keyName = "recordNPCs",
-			name = "Record NPCs",
-			description = "Whether to record NPC positions"
+			keyName = "recordObjects",
+			name = "Record Objects",
+			description = "Whether to record game objects (walls, decorations, etc.)"
 	)
-	default boolean recordNPCs() {
+	default boolean recordObjects() {
+		return true;
+	}
+
+	@ConfigItem(
+			keyName = "enableRescanning",
+			name = "Enable Rescanning",
+			description = "Re-scan regions after a certain time to capture updates"
+	)
+	default boolean enableRescanning() {
 		return false;
+	}
+
+	@ConfigItem(
+			keyName = "rescanIntervalDays",
+			name = "Rescan Interval (Days)",
+			description = "Number of days before rescanning a region"
+	)
+	default int rescanIntervalDays() {
+		return 30;
 	}
 }

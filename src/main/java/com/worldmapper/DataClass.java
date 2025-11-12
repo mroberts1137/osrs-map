@@ -10,41 +10,30 @@ class RegionData {
     List<TileData> tiles;
 }
 
+class RegionMetadata {
+    int regionId;
+    int regionX;
+    int regionY;
+    long timestamp;
+    int tileCount;
+}
+
 class TileData {
-    int worldX;
-    int worldY;
-    int plane;
+    int x, y, z;  // World coordinates
     int height;
     int renderLevel;
     int texture;
     int rgb;
     boolean hasModel;
-    int modelFaceCount;
-    boolean hasGroundItems;
-    List<GameObjectData> gameObjects;
-    WallObjectData wallObject;
-    DecorativeObjectData decorativeObject;
-    GroundObjectData groundObject;
+    int modelShape;
+    int modelRotation;
+    List<ObjectData> objects;
+    ObjectData wall;
+    ObjectData decoration;
+    ObjectData groundObject;
 }
 
-class GameObjectData {
-    int id;
-    int x;
-    int y;
-    int plane;
-    int orientation;
-    String type;
-}
-
-class WallObjectData {
+class ObjectData {
     int id;
     int orientation;
-}
-
-class DecorativeObjectData {
-    int id;
-}
-
-class GroundObjectData {
-    int id;
 }
