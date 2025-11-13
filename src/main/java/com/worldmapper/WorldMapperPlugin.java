@@ -133,23 +133,6 @@ public class WorldMapperPlugin extends Plugin {
 		return (regionX << 8) | regionY;
 	}
 
-	// Public methods for overlay access
-	public boolean isRecording() {
-		return isRecording;
-	}
-
-	public int getRecordedRegionCount() {
-		return recordedRegions.size();
-	}
-
-	public boolean isRegionRecorded(int regionId) {
-		return recordedRegions.containsKey(regionId);
-	}
-
-	public RegionMetadata getRegionMetadata(int regionId) {
-		return recordedRegions.get(regionId);
-	}
-
 	private boolean shouldRecordRegion(int regionId) {
 		RegionMetadata metadata = recordedRegions.get(regionId);
 
@@ -197,12 +180,12 @@ public class WorldMapperPlugin extends Plugin {
 
 		// Check if the entire region (64x64) is within the loaded scene (104x104)
 		// We need a margin because edge regions might not be fully loaded
-		if (regionStartSceneX < 0 || regionStartSceneX + 64 > 104 ||
-				regionStartSceneY < 0 || regionStartSceneY + 64 > 104) {
-			log.debug("Region {} not fully within scene bounds (scene offset: {}, {})",
-					regionId, regionStartSceneX, regionStartSceneY);
-			return false;
-		}
+//		if (regionStartSceneX < 0 || regionStartSceneX + 64 > 256 ||
+//				regionStartSceneY < 0 || regionStartSceneY + 64 > 256) {
+//			log.debug("Region {} not fully within scene bounds (scene offset: {}, {})",
+//					regionId, regionStartSceneX, regionStartSceneY);
+//			return false;
+//		}
 
 		return true;
 	}
@@ -399,6 +382,23 @@ public class WorldMapperPlugin extends Plugin {
 		} catch (IOException e) {
 			log.error("Error saving metadata", e);
 		}
+	}
+
+	// Public methods for overlay access
+	public boolean isRecording() {
+		return isRecording;
+	}
+
+	public int getRecordedRegionCount() {
+		return recordedRegions.size();
+	}
+
+	public boolean isRegionRecorded(int regionId) {
+		return recordedRegions.containsKey(regionId);
+	}
+
+	public RegionMetadata getRegionMetadata(int regionId) {
+		return recordedRegions.get(regionId);
 	}
 
 	@Provides

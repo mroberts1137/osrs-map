@@ -164,14 +164,14 @@ public class WorldMapperOverlay extends Overlay {
             addLine("Scene Offset X:", String.valueOf(regionStartSceneX));
             addLine("Scene Offset Y:", String.valueOf(regionStartSceneY));
 
-            boolean withinBounds = regionStartSceneX >= 0 && regionStartSceneX + 64 <= 104 &&
-                    regionStartSceneY >= 0 && regionStartSceneY + 64 <= 104;
+            boolean withinBounds = regionStartSceneX >= 0 && regionStartSceneX + 64 <= 256 &&
+                    regionStartSceneY >= 0 && regionStartSceneY + 64 <= 256;
             addLine("Within Scene:", withinBounds ? "Yes" : "No",
                     withinBounds ? Color.GREEN : Color.RED);
 
             // Scene boundaries
-            addLine("Scene End X:", (regionStartSceneX + 64) + "/104");
-            addLine("Scene End Y:", (regionStartSceneY + 64) + "/104");
+            addLine("Scene End X:", (regionStartSceneX + 64) + "/256");
+            addLine("Scene End Y:", (regionStartSceneY + 64) + "/256");
 
             // Tile loading check
             Tile[][][] tiles = scene.getTiles();
@@ -183,7 +183,7 @@ public class WorldMapperOverlay extends Overlay {
                 int centerSceneX = regionStartSceneX + 32;
                 int centerSceneY = regionStartSceneY + 32;
 
-                if (centerSceneX >= 0 && centerSceneX < 104 && centerSceneY >= 0 && centerSceneY < 104) {
+                if (centerSceneX >= 0 && centerSceneX < 256 && centerSceneY >= 0 && centerSceneY < 256) {
                     Tile centerTile = tiles[0][centerSceneX][centerSceneY];
                     boolean centerLoaded = centerTile != null &&
                             (centerTile.getSceneTilePaint() != null ||
@@ -192,21 +192,7 @@ public class WorldMapperOverlay extends Overlay {
                             centerLoaded ? Color.GREEN : Color.RED);
                 }
 
-                // Quick sample of corners
-                for (int x : new int[]{0, 63}) {
-                    for (int y : new int[]{0, 63}) {
-                        int sceneX = regionStartSceneX + x;
-                        int sceneY = regionStartSceneY + y;
-                        if (sceneX >= 0 && sceneX < 104 && sceneY >= 0 && sceneY < 104) {
-                            sampleCount++;
-                            Tile tile = tiles[0][sceneX][sceneY];
-                            if (tile != null && (tile.getSceneTilePaint() != null ||
-                                    tile.getSceneTileModel() != null)) {
-                                loadedCount++;
-                            }
-                        }
-                    }
-                }
+
 
                 if (sampleCount > 0) {
                     addLine("Corner Samples:", loadedCount + "/" + sampleCount);
