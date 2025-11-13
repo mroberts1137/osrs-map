@@ -13,6 +13,8 @@ import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import net.runelite.client.ui.overlay.OverlayManager;
+
 import java.io.*;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -33,6 +35,12 @@ public class WorldMapperPlugin extends Plugin {
 	@Inject
 	private WorldMapperConfig config;
 
+	@Inject
+	private OverlayManager overlayManager;
+
+	@Inject
+	private WorldMapperOverlay overlay;
+
 	private final Gson gson = new GsonBuilder().create();
 	private final Map<Integer, RegionMetadata> recordedRegions = new HashMap<>();
 	private Path dataDirectory;
@@ -51,6 +59,8 @@ public class WorldMapperPlugin extends Plugin {
 		// Load metadata about recorded regions
 		loadRecordedRegionsMetadata();
 
+		overlayManager.add(overlay);
+
 		log.info("World Mapper started. Data directory: {}", dataDirectory);
 		log.info("Currently have {} regions recorded", recordedRegions.size());
 		log.info("Scan interval: {} ticks", config.scanInterval());
@@ -60,6 +70,7 @@ public class WorldMapperPlugin extends Plugin {
 	@Override
 	protected void shutDown() throws Exception {
 		isRecording = false;
+		overlayManager.remove(overlay);
 		log.info("World Mapper stopped");
 	}
 
@@ -120,6 +131,23 @@ public class WorldMapperPlugin extends Plugin {
 		int regionX = worldX >> 6; // Divide by 64
 		int regionY = worldY >> 6; // Divide by 64
 		return (regionX << 8) | regionY;
+	}
+
+	// Public methods for overlay access
+	public boolean isRecording() {
+		return isRecording;
+	}
+
+	public int getRecordedRegionCount() {
+		return recordedRegions.size();
+	}
+
+	public boolean isRegionRecorded(int regionId) {
+		return recordedRegions.containsKey(regionId);
+	}
+
+	public RegionMetadata getRegionMetadata(int regionId) {
+		return recordedRegions.get(regionId);
 	}
 
 	private boolean shouldRecordRegion(int regionId) {
