@@ -6,6 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.*;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.events.GameStateChanged;
+import net.runelite.api.events.GameTick;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.plugins.Plugin;
@@ -17,10 +18,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.*;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 import java.util.zip.GZIPOutputStream;
-import java.util.zip.GZIPInputStream;
 
 @Slf4j
 @PluginDescriptor(
@@ -33,15 +31,14 @@ public class WorldMapperPlugin extends Plugin {
 	private Client client;
 
 	@Inject
-	private ScheduledExecutorService executorService;
-
-	@Inject
 	private WorldMapperConfig config;
 
 	private final Gson gson = new GsonBuilder().create();
 	private final Map<Integer, RegionMetadata> recordedRegions = new HashMap<>();
 	private Path dataDirectory;
 	private boolean isRecording = false;
+	private int tickCounter = 0;
+	private int lastRecordedRegion = -1;
 
 	@Override
 	protected void startUp() throws Exception {
@@ -56,6 +53,8 @@ public class WorldMapperPlugin extends Plugin {
 
 		log.info("World Mapper started. Data directory: {}", dataDirectory);
 		log.info("Currently have {} regions recorded", recordedRegions.size());
+		log.info("Scan interval: {} ticks", config.scanInterval());
+		log.info("Record objects: {}", config.recordObjects());
 	}
 
 	@Override
@@ -68,20 +67,25 @@ public class WorldMapperPlugin extends Plugin {
 	public void onGameStateChanged(GameStateChanged event) {
 		if (event.getGameState() == GameState.LOGGED_IN) {
 			isRecording = true;
-			// Start recording with a delay to ensure the scene is fully loaded
-			executorService.schedule(this::recordCurrentScene, 3, TimeUnit.SECONDS);
-		} else if (event.getGameState() != GameState.LOADING) {
+			tickCounter = 0;
+			log.info("Started recording - player logged in");
+		} else if (event.getGameState() == GameState.LOGIN_SCREEN ||
+				event.getGameState() == GameState.HOPPING) {
 			isRecording = false;
+			log.info("Stopped recording - game state: {}", event.getGameState());
 		}
 	}
 
-	private void recordCurrentScene() {
-		if (!isRecording || client.getGameState() != GameState.LOGGED_IN) {
+	@Subscribe
+	public void onGameTick(GameTick event) {
+		if (!isRecording) {
 			return;
 		}
 
-		Scene scene = client.getScene();
-		if (scene == null) {
+		tickCounter++;
+
+		// Only scan at the configured interval
+		if (tickCounter % config.scanInterval() != 0) {
 			return;
 		}
 
@@ -90,40 +94,47 @@ public class WorldMapperPlugin extends Plugin {
 			return;
 		}
 
-		// Get the region the player is currently in
 		WorldPoint playerLocation = localPlayer.getWorldLocation();
 		int playerRegionId = getRegionId(playerLocation.getX(), playerLocation.getY());
 
-		// Only record the region the player is actually standing in
-		// This ensures the region is fully loaded
-		if (shouldRecordRegion(playerRegionId)) {
-			recordRegion(playerRegionId);
+		// Debug logging
+		if (playerRegionId != lastRecordedRegion) {
+			log.debug("Player in region {} (X:{}, Y:{}, World: {},{},{})",
+					playerRegionId,
+					(playerRegionId >> 8) & 0xFF,
+					playerRegionId & 0xFF,
+					playerLocation.getX(),
+					playerLocation.getY(),
+					playerLocation.getPlane());
+			lastRecordedRegion = playerRegionId;
 		}
 
-		// Schedule next scan if still recording
-		if (isRecording) {
-			executorService.schedule(this::recordCurrentScene, config.scanInterval(), TimeUnit.SECONDS);
+		// Check if we should record this region
+		if (shouldRecordRegion(playerRegionId)) {
+			log.info("Attempting to record region {}", playerRegionId);
+			recordRegion(playerRegionId);
 		}
 	}
 
-	/**
-	 * Determines if a region should be recorded based on:
-	 * 1. Whether it's been recorded before
-	 * 2. If recorded, whether enough time has passed for a re-scan
-	 * 3. Scene completeness check
-	 */
+	private int getRegionId(int worldX, int worldY) {
+		int regionX = worldX >> 6; // Divide by 64
+		int regionY = worldY >> 6; // Divide by 64
+		return (regionX << 8) | regionY;
+	}
+
 	private boolean shouldRecordRegion(int regionId) {
 		RegionMetadata metadata = recordedRegions.get(regionId);
 
 		if (metadata == null) {
-			// Never recorded before
+			log.debug("Region {} not recorded before, checking if fully loaded", regionId);
 			return isRegionFullyLoaded(regionId);
 		}
 
 		// Check if we should re-scan (for updates)
 		if (config.enableRescanning()) {
-			long daysSinceLastScan = (System.currentTimeMillis() - metadata.timestamp) / (1000 * 60 * 60 * 24);
+			long daysSinceLastScan = (System.currentTimeMillis() - metadata.timestamp) / (1000L * 60 * 60 * 24);
 			if (daysSinceLastScan >= config.rescanIntervalDays()) {
+				log.debug("Region {} needs rescan (last scan {} days ago)", regionId, daysSinceLastScan);
 				return isRegionFullyLoaded(regionId);
 			}
 		}
@@ -131,76 +142,101 @@ public class WorldMapperPlugin extends Plugin {
 		return false;
 	}
 
-	/**
-	 * Checks if a region is fully loaded by verifying:
-	 * 1. The region is in the center of the loaded scene
-	 * 2. All tiles in the region have data
-	 */
 	private boolean isRegionFullyLoaded(int regionId) {
 		Scene scene = client.getScene();
 		if (scene == null) {
+			log.debug("Scene is null");
 			return false;
 		}
 
 		Tile[][][] tiles = scene.getTiles();
 		if (tiles == null) {
+			log.debug("Tiles array is null");
 			return false;
 		}
 
 		int regionX = (regionId >> 8) & 0xFF;
 		int regionY = regionId & 0xFF;
-		int baseX = regionX * 64;
-		int baseY = regionY * 64;
+		int regionBaseX = regionX << 6; // Multiply by 64
+		int regionBaseY = regionY << 6; // Multiply by 64
 
-		// Check if this region is within the loaded scene bounds
 		int sceneBaseX = client.getBaseX();
 		int sceneBaseY = client.getBaseY();
 
-		// The scene is 104x104, so we need the region to be well within bounds
-		// A region is 64x64, so check if the entire region fits with margin
-		if (baseX < sceneBaseX + 8 || baseX + 64 > sceneBaseX + 104 - 8 ||
-				baseY < sceneBaseY + 8 || baseY + 64 > sceneBaseY + 104 - 8) {
+		// Calculate where this region appears in the scene
+		int regionStartSceneX = regionBaseX - sceneBaseX;
+		int regionStartSceneY = regionBaseY - sceneBaseY;
+
+		// Check if the entire region (64x64) is within the loaded scene (104x104)
+		// We need a margin because edge regions might not be fully loaded
+		if (regionStartSceneX < 0 || regionStartSceneX + 64 > 104 ||
+				regionStartSceneY < 0 || regionStartSceneY + 64 > 104) {
+			log.debug("Region {} not fully within scene bounds (scene offset: {}, {})",
+					regionId, regionStartSceneX, regionStartSceneY);
 			return false;
 		}
 
-		// Sample tiles throughout the region to verify loading
+		// Additional check: is the player close enough to the center of this region?
+		Player localPlayer = client.getLocalPlayer();
+		if (localPlayer != null) {
+			WorldPoint playerLoc = localPlayer.getWorldLocation();
+			int regionCenterX = regionBaseX + 32;
+			int regionCenterY = regionBaseY + 32;
+			int distance = Math.max(Math.abs(playerLoc.getX() - regionCenterX),
+					Math.abs(playerLoc.getY() - regionCenterY));
+
+			// Only record if player is within 40 tiles of region center
+			if (distance > 40) {
+				log.debug("Region {} too far from player (distance: {})", regionId, distance);
+				return false;
+			}
+		}
+
+		// Sample tiles to verify the region is actually loaded
 		int sampleCount = 0;
-		int loadedCount = 0;
+		int validTiles = 0;
 
-		for (int plane = 0; plane < 4; plane++) {
-			if (tiles[plane] == null) continue;
-
-			// Sample every 8th tile to check if region is loaded
+		// Check plane 0 (ground level) - most important
+		if (tiles[0] != null) {
+			// Sample every 8th tile
 			for (int x = 0; x < 64; x += 8) {
 				for (int y = 0; y < 64; y += 8) {
-					int sceneX = baseX - sceneBaseX + x;
-					int sceneY = baseY - sceneBaseY + y;
+					int sceneX = regionStartSceneX + x;
+					int sceneY = regionStartSceneY + y;
 
 					if (sceneX >= 0 && sceneX < 104 && sceneY >= 0 && sceneY < 104) {
 						sampleCount++;
-						Tile tile = tiles[plane][sceneX][sceneY];
-						if (tile != null && (tile.getSceneTilePaint() != null || tile.getSceneTileModel() != null)) {
-							loadedCount++;
+						Tile tile = tiles[0][sceneX][sceneY];
+						if (tile != null) {
+							// Check if tile has any data
+							if (tile.getSceneTilePaint() != null ||
+									tile.getSceneTileModel() != null ||
+									tile.getWallObject() != null ||
+									tile.getGameObjects() != null) {
+								validTiles++;
+							}
 						}
 					}
 				}
 			}
 		}
 
-		// Consider the region fully loaded if at least 80% of sampled tiles are loaded
-		return sampleCount > 0 && ((double) loadedCount / sampleCount) >= 0.8;
-	}
+		boolean fullyLoaded = sampleCount > 0 && ((double) validTiles / sampleCount) >= 0.5;
 
-	private int getRegionId(int worldX, int worldY) {
-		int regionX = worldX / 64;
-		int regionY = worldY / 64;
-		return (regionX << 8) | regionY;
+		if (!fullyLoaded) {
+			log.debug("Region {} not fully loaded (valid tiles: {}/{})",
+					regionId, validTiles, sampleCount);
+		}
+
+		return fullyLoaded;
 	}
 
 	private void recordRegion(int regionId) {
 		try {
 			int regionX = (regionId >> 8) & 0xFF;
 			int regionY = regionId & 0xFF;
+
+			log.info("Recording region {} at ({}, {})", regionId, regionX, regionY);
 
 			RegionData regionData = new RegionData();
 			regionData.regionId = regionId;
@@ -210,29 +246,45 @@ public class WorldMapperPlugin extends Plugin {
 			regionData.tiles = new ArrayList<>();
 
 			Scene scene = client.getScene();
-			Tile[][][] tiles = scene.getTiles();
+			if (scene == null) {
+				log.error("Scene is null, cannot record");
+				return;
+			}
 
-			int baseX = regionX * 64;
-			int baseY = regionY * 64;
+			Tile[][][] tiles = scene.getTiles();
+			if (tiles == null) {
+				log.error("Tiles is null, cannot record");
+				return;
+			}
+
+			int regionBaseX = regionX << 6; // Multiply by 64
+			int regionBaseY = regionY << 6; // Multiply by 64
 			int sceneBaseX = client.getBaseX();
 			int sceneBaseY = client.getBaseY();
 
 			int tileCount = 0;
+			int processedTiles = 0;
 
 			// Iterate through all tiles in the region
 			for (int plane = 0; plane < 4; plane++) {
-				if (tiles[plane] == null) continue;
+				if (tiles[plane] == null) {
+					continue;
+				}
 
 				for (int x = 0; x < 64; x++) {
 					for (int y = 0; y < 64; y++) {
-						int sceneX = baseX - sceneBaseX + x;
-						int sceneY = baseY - sceneBaseY + y;
+						processedTiles++;
+						int worldX = regionBaseX + x;
+						int worldY = regionBaseY + y;
+						int sceneX = worldX - sceneBaseX;
+						int sceneY = worldY - sceneBaseY;
 
 						if (sceneX >= 0 && sceneX < 104 && sceneY >= 0 && sceneY < 104) {
 							Tile tile = tiles[plane][sceneX][sceneY];
 							if (tile != null) {
-								TileData tileData = extractTileData(tile, baseX + x, baseY + y, plane);
-								if (tileData != null) {
+								TileData tileData = extractTileData(tile, worldX, worldY, plane);
+								if (tileData != null && (tileData.rgb != 0 || tileData.texture != 0 ||
+										tileData.hasModel || tileData.objects != null)) {
 									regionData.tiles.add(tileData);
 									tileCount++;
 								}
@@ -242,8 +294,10 @@ public class WorldMapperPlugin extends Plugin {
 				}
 			}
 
-			// Only save if we got a reasonable amount of data
-			if (tileCount > 100) {  // Sanity check
+			log.info("Processed {} tiles, found {} with data", processedTiles, tileCount);
+
+			// Save if we got reasonable data
+			if (tileCount > 50) {  // Lower threshold since some regions might be sparse
 				saveRegionData(regionData);
 
 				// Update metadata
@@ -256,10 +310,9 @@ public class WorldMapperPlugin extends Plugin {
 				recordedRegions.put(regionId, metadata);
 				saveMetadata();
 
-				log.info("Recorded region {} ({}, {}) with {} tiles",
-						regionId, regionX, regionY, tileCount);
+				log.info("Successfully recorded region {} with {} tiles", regionId, tileCount);
 			} else {
-				log.warn("Region {} appears incomplete ({} tiles), skipping", regionId, tileCount);
+				log.warn("Region {} has insufficient data ({} tiles), not saving", regionId, tileCount);
 			}
 
 		} catch (Exception e) {
@@ -273,82 +326,77 @@ public class WorldMapperPlugin extends Plugin {
 		data.y = worldY;
 		data.z = plane;
 
-		// Get tile height
-		data.height = tile.getPlane();
+		// Get render level
 		data.renderLevel = tile.getRenderLevel();
 
-		// Get tile paint (ground texture/color)
+		// Get tile paint
 		SceneTilePaint paint = tile.getSceneTilePaint();
 		if (paint != null) {
 			data.texture = paint.getTexture();
 			data.rgb = paint.getRBG();
 		}
 
-		// Get tile model (for more complex ground shapes)
+		// Get tile model
 		SceneTileModel model = tile.getSceneTileModel();
 		if (model != null) {
 			data.hasModel = true;
-			data.modelShape = model.getShape();
-			data.modelRotation = model.getRotation();
 		}
 
-		// Record game objects
-		GameObject[] gameObjects = tile.getGameObjects();
-		if (gameObjects != null && config.recordObjects()) {
-			data.objects = new ArrayList<>();
-			for (GameObject obj : gameObjects) {
-				if (obj != null) {
-					ObjectData objData = new ObjectData();
-					objData.id = obj.getId();
-					objData.orientation = obj.getOrientation();
-					data.objects.add(objData);
+		if (config.recordObjects()) {
+			// Record game objects
+			GameObject[] gameObjects = tile.getGameObjects();
+			if (gameObjects != null) {
+				data.objects = new ArrayList<>();
+				for (GameObject obj : gameObjects) {
+					if (obj != null) {
+						ObjectData objData = new ObjectData();
+						objData.id = obj.getId();
+						objData.orientation = obj.getOrientation();
+						data.objects.add(objData);
+					}
 				}
 			}
-		}
 
-		// Record wall objects
-		WallObject wall = tile.getWallObject();
-		if (wall != null && config.recordObjects()) {
-			data.wall = new ObjectData();
-			data.wall.id = wall.getId();
-			data.wall.orientation = wall.getOrientationA();
-		}
+			// Record wall
+			WallObject wall = tile.getWallObject();
+			if (wall != null) {
+				data.wall = new ObjectData();
+				data.wall.id = wall.getId();
+				data.wall.orientation = wall.getOrientationA();
+			}
 
-		// Record decorative objects
-		DecorativeObject decorative = tile.getDecorativeObject();
-		if (decorative != null && config.recordObjects()) {
-			data.decoration = new ObjectData();
-			data.decoration.id = decorative.getId();
-		}
+			// Record decoration
+			DecorativeObject decorative = tile.getDecorativeObject();
+			if (decorative != null) {
+				data.decoration = new ObjectData();
+				data.decoration.id = decorative.getId();
+			}
 
-		// Record ground objects
-		GroundObject ground = tile.getGroundObject();
-		if (ground != null && config.recordObjects()) {
-			data.groundObject = new ObjectData();
-			data.groundObject.id = ground.getId();
+			// Record ground object
+			GroundObject ground = tile.getGroundObject();
+			if (ground != null) {
+				data.groundObject = new ObjectData();
+				data.groundObject.id = ground.getId();
+			}
 		}
 
 		return data;
 	}
 
-	/**
-	 * Saves region data with hierarchical directory structure:
-	 * regions/XX/YY/region_XXXXYYYY.json.gz
-	 */
 	private void saveRegionData(RegionData regionData) throws IOException {
-		// Create hierarchical directory: regions/regionX/regionY/
 		Path regionXDir = dataDirectory.resolve("regions").resolve(String.valueOf(regionData.regionX));
 		Files.createDirectories(regionXDir);
 
 		Path regionFile = regionXDir.resolve(String.format("region_%d_%d.json.gz",
 				regionData.regionX, regionData.regionY));
 
-		// Save as compressed JSON
 		try (OutputStream fos = Files.newOutputStream(regionFile);
 			 GZIPOutputStream gzos = new GZIPOutputStream(fos);
 			 Writer writer = new OutputStreamWriter(gzos)) {
 			gson.toJson(regionData, writer);
 		}
+
+		log.info("Saved region data to {}", regionFile);
 	}
 
 	private void loadRecordedRegionsMetadata() {
