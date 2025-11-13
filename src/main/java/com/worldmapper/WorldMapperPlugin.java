@@ -176,59 +176,7 @@ public class WorldMapperPlugin extends Plugin {
 			return false;
 		}
 
-		// Additional check: is the player close enough to the center of this region?
-		Player localPlayer = client.getLocalPlayer();
-		if (localPlayer != null) {
-			WorldPoint playerLoc = localPlayer.getWorldLocation();
-			int regionCenterX = regionBaseX + 32;
-			int regionCenterY = regionBaseY + 32;
-			int distance = Math.max(Math.abs(playerLoc.getX() - regionCenterX),
-					Math.abs(playerLoc.getY() - regionCenterY));
-
-			// Only record if player is within 40 tiles of region center
-			if (distance > 40) {
-				log.debug("Region {} too far from player (distance: {})", regionId, distance);
-				return false;
-			}
-		}
-
-		// Sample tiles to verify the region is actually loaded
-		int sampleCount = 0;
-		int validTiles = 0;
-
-		// Check plane 0 (ground level) - most important
-		if (tiles[0] != null) {
-			// Sample every 8th tile
-			for (int x = 0; x < 64; x += 8) {
-				for (int y = 0; y < 64; y += 8) {
-					int sceneX = regionStartSceneX + x;
-					int sceneY = regionStartSceneY + y;
-
-					if (sceneX >= 0 && sceneX < 104 && sceneY >= 0 && sceneY < 104) {
-						sampleCount++;
-						Tile tile = tiles[0][sceneX][sceneY];
-						if (tile != null) {
-							// Check if tile has any data
-							if (tile.getSceneTilePaint() != null ||
-									tile.getSceneTileModel() != null ||
-									tile.getWallObject() != null ||
-									tile.getGameObjects() != null) {
-								validTiles++;
-							}
-						}
-					}
-				}
-			}
-		}
-
-		boolean fullyLoaded = sampleCount > 0 && ((double) validTiles / sampleCount) >= 0.5;
-
-		if (!fullyLoaded) {
-			log.debug("Region {} not fully loaded (valid tiles: {}/{})",
-					regionId, validTiles, sampleCount);
-		}
-
-		return fullyLoaded;
+		return true;
 	}
 
 	private void recordRegion(int regionId) {

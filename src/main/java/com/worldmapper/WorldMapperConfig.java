@@ -9,10 +9,10 @@ public interface WorldMapperConfig extends Config {
 	@ConfigItem(
 			keyName = "scanInterval",
 			name = "Scan Interval",
-			description = "How often to scan for new regions (seconds)"
+			description = "How often to scan for new regions (ticks)"
 	)
 	default int scanInterval() {
-		return 5;
+		return 10;
 	}
 
 	@ConfigItem(
